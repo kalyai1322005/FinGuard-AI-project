@@ -49,10 +49,21 @@ async function api(path,body={}){
   if(!res.ok)throw Error(data.error)
   return data
 }
-function signedOut(){
+function signedOut(message=''){
   stop();panel.close();key='';state=null;sessionStorage.removeItem('fg')
-  $('root').innerHTML=`<div class="welcome card">${ico('shield',42)}<h1>FinGuard AI</h1><p>Open a fresh link from your FinGuard console. Enter A for analyst or R for reviewer.</p></div>`
+  $('root').innerHTML=`<div class="welcome card">${ico('shield',42)}<h1>FinGuard AI</h1>
+    <p>Fictional training accounts only. No real banking information.</p>
+    <form id="account-login" autocomplete="off">
+      <label for="demo-username">Demo username</label>
+      <input id="demo-username" name="username" type="text" minlength="3" maxlength="32" required autocomplete="username" placeholder="analyst.demo">
+      <label for="demo-password">Demo password</label>
+      <input id="demo-password" name="password" type="password" minlength="14" maxlength="128" required autocomplete="current-password" placeholder="Password shown once in local console">
+      <button class="primary" type="submit">Sign in to training lab</button>
+    </form>
+    <p id="login-feedback" role="alert">${esc(message)}</p>
+    <p><small>On first run, use the fictional credentials printed in the server terminal. Never share passwords.</small></p></div>`
 }
+
 function toast(s){clearTimeout(notice);$('toast').textContent=s;$('toast').className='show';notice=setTimeout(()=>$('toast').className='',4100)}
 function button(action,body,cls='',title=''){return `<button class="${cls}" data-go="${action}" ${title?'title="'+title+'" aria-label="'+title+'"':''}>${body}</button>`}
 function select(id,opts,val){return `<select aria-label="${id}" id="${id}">${opts.map(o=>`<option ${o===val?'selected':''}>${o}</option>`).join('')}</select>`}
@@ -177,7 +188,7 @@ function inspect(id){
     ${state.role==='Analyst'?'<label><input type="checkbox" id="kyc"> I reviewed the KYC status and payment details.</label>':''}
     <textarea id="note" aria-label="Investigation note" maxlength="600" placeholder="Give a reason in 8–600 characters. Use fictional data only."></textarea>
     <div class="tools">${actions.map((a,i)=>button('decide'+i,a,i?'sub':'primary')).join('')}</div></div>`:
-    `<p class="note">${t.status==='Pending review'?'Waiting for a reviewer. '+(demo?'Switch to reviewer in the top bar.':'Enter R in the console to open a reviewer session.'):['Open','Returned'].includes(t.status)?'An analyst must submit this case first.':'No further action for this payment.'}</p>`}
+    `<p class="note">${t.status==='Pending review'?'Waiting for a reviewer. '+(demo?'Switch to reviewer in the top bar.':'Sign in with the fictional reviewer account in a separate tab.'):['Open','Returned'].includes(t.status)?'An analyst must submit this case first.':'No further action for this payment.'}</p>`}
     ${button('print',ico('print',16)+'Print / Save PDF','sub print')}`)
 }
 function profile(id){
@@ -189,7 +200,7 @@ function profile(id){
 }
 function guide(){
   modal('Try an investigation',`<p>FinGuard is an offline training lab. Every person and payment is fictional. No payment can be blocked or sent.</p>
-    <ol><li>As Analyst, select <b>Simulate → Unusual transfer</b>.</li><li>Read the evidence and check the KYC box. Add a note, for example “New device and recipient. Please verify the transfer.”</li><li>Submit for review and remember the TX number.</li><li>${demo?'Use Switch to reviewer.':'In the console, enter R and press Enter. Open the new reviewer link if needed.'} Go to <b>Alerts & cases → Pending review</b> and open that transaction.</li><li>Add your reason and choose Escalate, Close or Return. See the audit trail or print the case.</li></ol>
+    <ol><li>As Analyst, select <b>Simulate → Unusual transfer</b>.</li><li>Read the evidence and check the KYC box. Add a note, for example “New device and recipient. Please verify the transfer.”</li><li>Submit for review and remember the TX number.</li><li>${demo?'Use Switch to reviewer.':'Use the fictional reviewer login in a separate tab.'} Go to <b>Alerts & cases → Pending review</b> and open that transaction.</li><li>Add your reason and choose Escalate, Close or Return. See the audit trail or print the case.</li></ol>
     <p>${demo?'This browser preview resets on reload. Role switching is for demonstration only.':'Each tab holds a time-limited local session. Refresh to see another reviewer’s changes.'}</p>
     ${button('dismiss','Got it','primary')}`)
 }
@@ -255,6 +266,21 @@ document.addEventListener('input',({target:t})=>{
   }
   if(t.id==='period'){days=t.value.includes('14')?14:7;render()}
   if(t.id==='threshold'){$('cut').textContent=t.value;$('metrics').innerHTML=metrics(+t.value)}
+})
+document.addEventListener('submit',async event=>{
+  if(event.target.id!=='account-login')return
+  event.preventDefault()
+  const form=event.target, submit=form.querySelector('button[type="submit"]')
+  const username=form.elements.username.value, password=form.elements.password.value
+  submit.disabled=true
+  form.elements.password.value=''
+  try{
+    key=(await api('account-login',{username,password})).key
+    sessionStorage.setItem('fg',key)
+    await refresh()
+  }catch(error){
+    signedOut('Login failed. Check the fictional account details or try later.')
+  }finally{submit.disabled=false}
 })
 async function boot(){
   if(!demo){
