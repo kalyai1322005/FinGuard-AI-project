@@ -26,3 +26,11 @@ dialog{margin:0 0 0 auto;width:min(510px,100vw);max-width:100%;max-height:100dvh
 @media(max-width:790px){.plots{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.headline{align-items:start;flex-direction:column}.crumb{display:none}.mobile{margin-right:auto}.metric .graph{width:32%}.distribution{height:188px;justify-content:center;gap:9%}.key{max-width:235px}.ring{max-width:155px}.chart{height:196px}.stats,.plots{margin-bottom:12px}.measure{grid-template-columns:repeat(2,1fr)}.tools{gap:7px}section{padding:18px 14px}header{padding:0 12px}.bar{padding:14px}.flat{padding:0}.inside{padding:18px}.switch{margin:0}.filters,.pages{flex-wrap:wrap}.filters .find{flex:1;min-width:145px}}
 @media(max-width:500px){.metric{padding:12px}.metric>div{font-size:12px;gap:5px}.metric .graph{width:25%}.metric strong{font-size:20px}.tint{width:24px;height:24px}.safe,.switch{font-size:11px;gap:5px}.safe{padding:6px 8px}.xaxis,.axis{font-size:10px}.chart{padding-right:22px;padding-left:12px}.stats{gap:9px}h2{font-size:15px}h2 small{display:none}.legend{font-size:11px}.key>div{font-size:11px}.key small{font-size:10px}.ring{width:42%}.distribution{gap:6%;height:163px}.decision .tools{flex-wrap:wrap}.bar.filters{gap:6px}.pages{font-size:12px}.metric:nth-child(2) .graph{display:none}}
 @media print{#root,#toast,button,.decision,dialog>.bar button,.print,.inside>.link{display:none!important}dialog[open]{position:static;width:100%;height:auto;max-height:none;box-shadow:none;overflow:visible}dialog>.bar{position:static}.inside{padding:8px}.event,.brief{break-inside:avoid}dialog::backdrop{display:none}}
+
+/* Fictional-account login: local prototype only */
+#account-login{display:grid;gap:9px;margin:18px 0;text-align:left}
+#account-login label{font-size:13px;font-weight:600;color:#34435e}
+#account-login input{width:100%;height:43px;padding:10px 12px;background:#fff;border:1px solid #cdd5e3;border-radius:8px;color:#1e293b;font:inherit}
+#account-login input:focus{outline:2px solid #6157dc;outline-offset:1px}
+#account-login .primary{justify-content:center;margin-top:10px}
+#login-feedback{color:#a52f43;min-height:18px}
