@@ -450,3 +450,16 @@ B.Tech - Computer Science and Engineering
 ---
 
 FinGuard AI | Machine Learning | Financial Risk Monitoring | Human-in-the-Loop Investigation
+## Application Screenshots
+
+These screenshots show a local simulation using fictional payment data.
+
+### Risk Overview
+![FinGuard AI risk overview](screenshots/01-risk-overview.png)
+
+### Alerts and Cases
+![FinGuard AI alerts and cases](screenshots/02-alerts-and-cases.png)
+
+### Audit Trail
+![FinGuard AI audit trail](screenshots/03-audit-trail.png)
+
