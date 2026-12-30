@@ -1,6 +1,10 @@
 
 # FinGuard AI
 
+
+**[🌐 Open the Live FinGuard AI Demo](https://kalyai1322005.github.io/FinGuard-AI-project/FinGuard-Demo.html)**  
+*Standalone browser demo using synthetic data. Changes reset on reload; the Node.js/SQLite application runs locally.*
+
 ### Intelligent Payment Risk Monitoring & Investigation Platform
 
 FinGuard AI is a local financial risk monitoring and payment investigation platform designed to demonstrate machine learning, transaction monitoring, KYC review, human-in-the-loop decision-making, and audit tracking.
