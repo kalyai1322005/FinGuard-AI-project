@@ -60,6 +60,20 @@ export function service(file,now=Date.now){
     }
     return created
   }
+  // For the local fictional lab only: recover lost demo passwords without deleting cases.
+  function resetDemoPasswords(){
+    const updated=[]
+    for(const {username,role} of db.prepare('SELECT username,role FROM demo_users').all()){
+      const password=randomBytes(18).toString('base64url')
+      const salt=randomBytes(16).toString('hex')
+      db.prepare('UPDATE demo_users SET salt=?,digest=?,failures=0,locked_until=0 WHERE username=?')
+        .run(salt,passwordDigest(password,salt).toString('hex'),username)
+      updated.push({username,role,password})
+    }
+    sessions.clear()
+    record('System','Reset fictional account passwords')
+    return updated
+  }
   const invites=new Map(),sessions=new Map(), attempts=[]
   function issue(role){
     if(!['Analyst','Reviewer'].includes(role))throw Error('Unknown role')
@@ -176,12 +190,12 @@ export function service(file,now=Date.now){
     }catch{send(500,{error:'Request failed. Check the local data folder.'})}
   })
   srv.on('close',()=>db.close())
-  return {srv,issue,createDemoUsers,provisionDemoAccount}
+  return {srv,issue,createDemoUsers,provisionDemoAccount,resetDemoPasswords}
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   mkdirSync('data',{recursive:true})
-  const {srv,createDemoUsers}=service('data/finguard.sqlite')
+  const {srv,createDemoUsers,resetDemoPasswords}=service('data/finguard.sqlite')
   const firstAccounts=createDemoUsers()
   srv.on('error',()=>{console.error('Port unavailable. Close the other FinGuard window first.');process.exitCode=1})
   srv.listen(4781,'127.0.0.1',()=>{
@@ -192,10 +206,15 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
       console.log('Credentials are saved only as salted hashes in local SQLite; plaintext passwords are shown once.')
     }
     console.log('Open http://127.0.0.1:4781/ and sign in with a fictional account.')
-    console.log('Press Q then Enter to stop. No real bank data is supported.')
+    console.log('Press P to reset demo account passwords, or Q to quit. No real bank data is supported.')
     const cli=createInterface({input:process.stdin,output:process.stdout})
     cli.on('line',line=>{
-      if(line.trim().toUpperCase()==='Q'){cli.close();srv.close()}
+      const command=line.trim().toUpperCase()
+      if(command==='Q'){cli.close();srv.close()}
+      else if(command==='P'){
+        console.log('RESET DEMO CREDENTIALS — save locally, do not publish:')
+        for(const account of resetDemoPasswords())console.log(account.role+': '+account.username+' | password: '+account.password)
+      }
     })
   })
 }
