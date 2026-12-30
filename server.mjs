@@ -1,6 +1,6 @@
 import {createServer} from 'node:http'
 import {readFileSync, mkdirSync} from 'node:fs'
-import {randomBytes, createHash} from 'node:crypto'
+import {randomBytes, createHash, scryptSync, timingSafeEqual} from 'node:crypto'
 import {DatabaseSync} from 'node:sqlite'
 import {fileURLToPath} from 'node:url'
 import {resolve} from 'node:path'
@@ -17,6 +17,7 @@ export function service(file,now=Date.now){
   db.exec(`PRAGMA journal_mode=WAL;
     CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, data TEXT NOT NULL, digest TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS demo_users(username TEXT PRIMARY KEY, role TEXT NOT NULL, salt TEXT NOT NULL, digest TEXT NOT NULL, failures INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0);
     CREATE TRIGGER IF NOT EXISTS no_edit BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT,'append only'); END;
     CREATE TRIGGER IF NOT EXISTS no_remove BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT,'append only'); END;`)
   const all=()=>db.prepare('SELECT data FROM payments ORDER BY id DESC').all().map(r=>JSON.parse(r.data))
@@ -36,6 +37,29 @@ export function service(file,now=Date.now){
     for(const row of seed(now()))add.run(row.id,JSON.stringify(row))
     record('System','Created synthetic dataset')
   })
+  // Fictional local accounts. Passwords are never saved as plaintext.
+  const passwordDigest=(password,salt)=>scryptSync(password,salt,64)
+  const findUser=db.prepare('SELECT * FROM demo_users WHERE username=?')
+  const updateFailures=db.prepare('UPDATE demo_users SET failures=?,locked_until=? WHERE username=?')
+  const clearFailures=db.prepare('UPDATE demo_users SET failures=0,locked_until=0 WHERE username=?')
+  function provisionDemoAccount(username,role,password){
+    if(!/^[a-z][a-z0-9.]{2,31}$/.test(username)||!['Analyst','Reviewer'].includes(role)
+      ||typeof password!=='string'||password.length<14||password.length>128)
+      throw Error('Invalid fictional account details.')
+    const salt=randomBytes(16).toString('hex')
+    db.prepare('INSERT INTO demo_users(username,role,salt,digest) VALUES(?,?,?,?)')
+      .run(username,role,salt,passwordDigest(password,salt).toString('hex'))
+  }
+  function createDemoUsers(){
+    if(db.prepare('SELECT COUNT(*) AS count FROM demo_users').get().count) return []
+    const created=[]
+    for(const [username,role] of [['analyst.demo','Analyst'],['reviewer.demo','Reviewer']]){
+      const password=randomBytes(18).toString('base64url')
+      provisionDemoAccount(username,role,password)
+      created.push({username,role,password})
+    }
+    return created
+  }
   const invites=new Map(),sessions=new Map(), attempts=[]
   function issue(role){
     if(!['Analyst','Reviewer'].includes(role))throw Error('Unknown role')
@@ -72,6 +96,33 @@ export function service(file,now=Date.now){
       if(!body||typeof body!=='object'||Array.isArray(body))return send(400,{error:'Object required.'})
       const stamp=now()
       for(const cache of [invites,sessions])for(const [k,v] of cache)if(v.expires<=stamp)cache.delete(k)
+      if(path==='/api/account-login'){
+        // Rate limit globally and per fictional account. No password or hash is logged.
+        while(attempts.length&&attempts[0]<stamp-60000)attempts.shift()
+        if(attempts.length>=15)return send(429,{error:'Too many login attempts. Try later.'})
+        const username=typeof body.username==='string'?body.username.trim().toLowerCase():''
+        const password=typeof body.password==='string'?body.password:''
+        if(username.length>32||password.length>128)return send(401,{error:'Invalid username or password.'})
+        const user=findUser.get(username)
+        if(user?.locked_until>stamp)return send(429,{error:'Account temporarily locked. Try later.'})
+        const salt=user?.salt||'00000000000000000000000000000000'
+        const expected=user?Buffer.from(user.digest,'hex'):Buffer.alloc(64)
+        const actual=passwordDigest(password,salt)
+        const valid=user && timingSafeEqual(expected,actual)
+        if(!valid){
+          attempts.push(stamp)
+          if(user){
+            const failures=user.failures+1
+            updateFailures.run(failures,failures>=5?stamp+5*60_000:0,username)
+          }
+          return send(401,{error:'Invalid username or password.'})
+        }
+        clearFailures.run(username)
+        const key=token()
+        sessions.set(key,{role:user.role,username,expires:stamp+1800000,hits:[]})
+        record(user.role,'Account sign-in')
+        return send(200,{key})
+      }
       if(path==='/api/login'){
         while(attempts.length&&attempts[0]<stamp-60000)attempts.shift()
         if(attempts.length>=15)return send(429,{error:'Please wait one minute.'})
@@ -98,7 +149,7 @@ export function service(file,now=Date.now){
           prev=digest
           return {...JSON.parse(data),id,digest}
         }).reverse()
-        return send(200,{role,rows:all(),log,intact})
+        return send(200,{role,username:s.username||null,rows:all(),log,intact})
       }
       if(path!=='/api/case'&&path!=='/api/simulate')return send(404,{error:'Unknown route.'})
       try{
@@ -125,30 +176,26 @@ export function service(file,now=Date.now){
     }catch{send(500,{error:'Request failed. Check the local data folder.'})}
   })
   srv.on('close',()=>db.close())
-  return {srv,issue}
+  return {srv,issue,createDemoUsers,provisionDemoAccount}
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   mkdirSync('data',{recursive:true})
-  const {srv,issue}=service('data/finguard.sqlite')
+  const {srv,createDemoUsers}=service('data/finguard.sqlite')
+  const firstAccounts=createDemoUsers()
   srv.on('error',()=>{console.error('Port unavailable. Close the other FinGuard window first.');process.exitCode=1})
   srv.listen(4781,'127.0.0.1',()=>{
-    const open=role=>{
-      const url='http://127.0.0.1:4781/#'+issue(role)
-      console.log(role+' login (single use, valid five minutes, keep private)\n'+url)
-      if(process.argv.includes('--open')&&process.platform==='win32'){
-        const child=spawn('rundll32.exe',['url.dll,FileProtocolHandler',url],{windowsHide:true,stdio:'ignore'})
-        child.on('error',()=>console.log('Open the link above manually.'))
-      }
+    console.log('FinGuard AI | Fictional training accounts | Synthetic data only')
+    if(firstAccounts.length){
+      console.log('FIRST-RUN DEMO CREDENTIALS — save locally and never publish:')
+      for(const account of firstAccounts)console.log(account.role+': '+account.username+' | password: '+account.password)
+      console.log('Credentials are saved only as salted hashes in local SQLite; plaintext passwords are shown once.')
     }
-    console.log('FinGuard AI | Local training lab | Synthetic data only')
-    open('Analyst')
-    console.log('Enter R for a separate reviewer tab, A for another analyst tab or Q to quit.')
+    console.log('Open http://127.0.0.1:4781/ and sign in with a fictional account.')
+    console.log('Press Q then Enter to stop. No real bank data is supported.')
     const cli=createInterface({input:process.stdin,output:process.stdout})
     cli.on('line',line=>{
-      const key=line.trim().toUpperCase()
-      if(key==='Q'){cli.close();srv.close()}
-      else if(['A','R'].includes(key))open(key==='R'?'Reviewer':'Analyst')
+      if(line.trim().toUpperCase()==='Q'){cli.close();srv.close()}
     })
   })
 }
