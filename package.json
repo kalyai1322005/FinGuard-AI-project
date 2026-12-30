@@ -1,5 +1,14 @@
 {
-  "name":"finguard-investigation-lab","version":"1.0.0","private":true,
-  "type":"module","engines":{"node":">=22.18.0"},
-  "scripts":{"start":"node server.mjs","test":"node --test test/lab.test.mjs","demo":"node build-demo.mjs"}
+  "name": "finguard-investigation-lab",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "demo": "node build-demo.mjs"
+  }
 }
