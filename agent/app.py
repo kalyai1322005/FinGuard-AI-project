@@ -1,5 +1,6 @@
 import os
 import json
+import re
 from pathlib import Path
 from typing import TypedDict
 import httpx
@@ -9,12 +10,12 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 from langgraph.graph import StateGraph, START, END
 
-POLICIES = json.loads(Path(__file__).with_name("policies.json").read_text())
+POLICIES = json.loads(Path(__file__).with_name("policies.json").read_text(encoding="utf-8"))
 vectorizer = TfidfVectorizer(ngram_range=(1, 2))
 index = vectorizer.fit_transform([p["text"] for p in POLICIES])
 
 class Transaction(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
     id: int = Field(gt=0)
     risk: int = Field(ge=0, le=100)
     amount: float = Field(gt=0, le=1e12)
@@ -57,19 +58,26 @@ def report(s: State):
     text = "Observed: " + ", ".join(s["signals"]) + ". Model risk: " + str(s["transaction"]["risk"]) + "/100. "
     text += " ".join("[" + p["id"] + "] " + p["text"] for p in s["sources"])
     mode = "extractive"
-    key, model = os.getenv("GROQ_API_KEY"), os.getenv("GROQ_MODEL")
-    if key and model:
+    key = os.getenv("GROQ_API_KEY")
+    model = os.getenv("GROQ_MODEL") or "openai/gpt-oss-120b"
+    if key:
+        mode = "extractive_fallback"
         try:
             response = httpx.post("https://api.groq.com/openai/v1/chat/completions",
                 headers={"Authorization": "Bearer " + key},
-                json={"model": model, "temperature": 0, "max_tokens": 350,
-                      "messages": [{"role": "system", "content": "Summarize fictional evidence only. Cite supplied policy IDs. Never decide fraud or approve a case."},
+                json={"model": model, "temperature": 0, "max_tokens": 1200,
+                      "messages": [{"role": "system", "content": "Write at most 100 words in plain text, using only the supplied fictional evidence. Include at least one exact ASCII citation such as [FG-02] only if supplied. Do not invent facts or policies. Suggest checks; never decide fraud or approve a case."},
                                    {"role": "user", "content": text}]}, timeout=15)
             response.raise_for_status()
-            draft = response.json()["choices"][0]["message"]["content"]
-            if isinstance(draft, str) and draft.strip():
-                text += "\nUnverified LLM draft: " + draft
-                mode = "groq_draft"
+            choice = response.json()["choices"][0]
+            draft = choice["message"]["content"]
+            # Do not surface incomplete, oversized or unsupported-citation drafts.
+            if choice.get("finish_reason") == "stop" and isinstance(draft, str) and 0 < len(draft.strip()) <= 2000:
+                citations = set(re.findall(r"FG-\d+", draft))
+                supplied = {p["id"] for p in s["sources"]}
+                if citations and citations <= supplied:
+                    text += "\nUnverified LLM draft: " + draft.strip()
+                    mode = "groq_draft"
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
             mode = "extractive_fallback"
     return {"report": text + "\nHuman review required. Risk is not proof of fraud.",
