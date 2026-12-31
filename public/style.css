@@ -34,3 +34,5 @@ dialog{margin:0 0 0 auto;width:min(510px,100vw);max-width:100%;max-height:100dvh
 #account-login input:focus{outline:2px solid #6157dc;outline-offset:1px}
 #account-login .primary{justify-content:center;margin-top:10px}
 #login-feedback{color:#a52f43;min-height:18px}
+
+.ai-investigation button{margin-bottom:8px}.ai-investigation h4{margin:14px 0 6px}.ai-report{white-space:pre-wrap;overflow-wrap:anywhere}.ai-mode{margin-top:12px}.ai-investigation button:disabled{opacity:.6;cursor:wait}#ai-output{overflow-wrap:anywhere}

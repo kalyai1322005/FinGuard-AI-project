@@ -180,6 +180,12 @@ function inspect(id){
   modal('Transaction TX-'+id,`<div class="bar flat">${person(c)}${badge(t.status)}</div>
     <div class="pair"><strong>${money(t.amount)}</strong>${risk(t.risk)}</div><p>${t.channel} · ${stamp(t.time)} IST · Synthetic payment</p>
     <div class="brief"><h3>${ico('spark')} Investigation assistant</h3><p>${analysis.text}</p><ul>${analysis.steps.map(s=>'<li>'+s+'</li>').join('')}</ul><small>Local model + predefined investigation prompts</small></div>
+    ${demo?'':`<section class="brief ai-investigation" aria-labelledby="ai-title">
+      <h3 id="ai-title">${ico('spark')} AI Investigation Assistant</h3>
+      <p>Analyze this fictional transaction with LangGraph and retrieve relevant training policies. Optional Groq drafts require human review.</p>
+      ${button('investigate-ai','Run AI investigation','primary')}
+      <div id="ai-output" aria-live="polite"></div>
+    </section>`}
     <h3>Evidence and KYC snapshot</h3>
     ${[['Customer ID','CUS-'+c.id],['Identity check',c.kyc],['Usual payment',money(c.usual)],['Device',t.device?'New':'Recognised'],['Recipient',t.payee?'New':'Known'],['Previous payments in 1h',t.velocity],['Failed sign-ins',t.failed],['Location',t.away?'Unusual':'Usual']].map(([a,b])=>`<div class="pair">${a}<b>${b}</b></div>`).join('')}
     ${button('customer'+c.id,'View customer history '+ico('arrow',15),'link')}
@@ -190,6 +196,27 @@ function inspect(id){
     <div class="tools">${actions.map((a,i)=>button('decide'+i,a,i?'sub':'primary')).join('')}</div></div>`:
     `<p class="note">${t.status==='Pending review'?'Waiting for a reviewer. '+(demo?'Switch to reviewer in the top bar.':'Sign in with the fictional reviewer account in a separate tab.'):['Open','Returned'].includes(t.status)?'An analyst must submit this case first.':'No further action for this payment.'}</p>`}
     ${button('print',ico('print',16)+'Print / Save PDF','sub print')}`)
+}
+async function runInvestigation(trigger){
+  if(demo||!chosen||!panel.open)return
+  const output=$('ai-output')
+  if(!output||trigger.disabled)return
+  const id=chosen.id
+  trigger.disabled=true
+  output.textContent='Analyzing transaction and retrieving policies…'
+  try{
+    const result=await api('investigate-ai',{id})
+    if(!output.isConnected||!panel.open||chosen.id!==id)return
+    const modes={extractive:'Local policy report (no LLM)',extractive_fallback:'Local policy report (Groq draft unavailable)',groq_draft:'Groq-assisted draft · unverified',abstain:'Abstained · no relevant policy'}
+    output.innerHTML=`<p class="ai-mode"><b>${esc(modes[result.mode])}</b></p>
+      <p><b>Workflow:</b> ${result.trace.map(esc).join(' → ')}</p>
+      <p><b>Observed signals:</b> ${result.signals.map(esc).join(' · ')}</p>
+      <h4>Investigation report</h4><p class="ai-report">${esc(result.report)}</p>
+      <h4>Retrieved fictional policies</h4>${result.sources.length?'<ul>'+result.sources.map(p=>'<li><b>'+esc(p.id)+'</b> — '+esc(p.text)+'</li>').join('')+'</ul>':'<p>No relevant policy found.</p>'}
+      <small>Human review required. This report does not approve, block or close a transaction.</small>`
+  }catch(error){
+    if(output.isConnected&&panel.open)output.textContent=error.message
+  }finally{trigger.disabled=false}
 }
 function profile(id){
   const c=pick(id),tx=state.rows.filter(t=>t.customer===id)
@@ -249,8 +276,9 @@ async function handle(action){
   }
 }
 document.addEventListener('click',async event=>{
-  const a=event.target.closest('[data-go]')?.dataset.go
+  const trigger=event.target.closest('[data-go]'),a=trigger?.dataset.go
   if(!a||busy)return
+  if(a==='investigate-ai')return runInvestigation(trigger)
   busy=true
   try{await handle(a)}catch(e){toast(e.message);if(panel.open){
     let warn=$('error')

@@ -1,0 +1,22 @@
+[
+  {
+    "id": "FG-01",
+    "text": "Routine payment: compare amount with usual activity and document any missing evidence."
+  },
+  {
+    "id": "FG-02",
+    "text": "New device or failed sign-ins: review authentication history and independently verify identity."
+  },
+  {
+    "id": "FG-03",
+    "text": "New recipient or unusual amount: independently confirm recipient and payment purpose."
+  },
+  {
+    "id": "FG-04",
+    "text": "Rapid payments or unusual location: review recent activity and location evidence."
+  },
+  {
+    "id": "FG-05",
+    "text": "KYC review due: request updated fictional identity evidence before completing review."
+  }
+]
