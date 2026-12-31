@@ -1,6 +1,7 @@
 import os
 import json
 import re
+import logging
 from pathlib import Path
 from typing import TypedDict
 import httpx
@@ -62,24 +63,63 @@ def report(s: State):
     model = os.getenv("GROQ_MODEL") or "openai/gpt-oss-120b"
     if key:
         mode = "extractive_fallback"
+        reason = "Groq returned an invalid response."
+        payload = {
+            "model": model,
+            "temperature": 0,
+            "max_completion_tokens": 2048,
+            "messages": [
+                {"role": "system", "content": "Write 2 or 3 brief plain-text review recommendations, at most 80 words. Use only supplied fictional evidence. Cite supplied policy IDs in brackets, e.g. [FG-02]. Do not invent facts or policies, determine fraud, or approve a case."},
+                {"role": "user", "content": text},
+            ],
+        }
+        # GPT-OSS spends part of its completion budget on reasoning.
+        if model in {"openai/gpt-oss-120b", "openai/gpt-oss-20b"}:
+            payload["reasoning_effort"] = "low"
         try:
             response = httpx.post("https://api.groq.com/openai/v1/chat/completions",
                 headers={"Authorization": "Bearer " + key},
-                json={"model": model, "temperature": 0, "max_tokens": 1200,
-                      "messages": [{"role": "system", "content": "Write at most 100 words in plain text, using only the supplied fictional evidence. Include at least one exact ASCII citation such as [FG-02] only if supplied. Do not invent facts or policies. Suggest checks; never decide fraud or approve a case."},
-                                   {"role": "user", "content": text}]}, timeout=15)
+                json=payload, timeout=20)
             response.raise_for_status()
             choice = response.json()["choices"][0]
             draft = choice["message"]["content"]
-            # Do not surface incomplete, oversized or unsupported-citation drafts.
-            if choice.get("finish_reason") == "stop" and isinstance(draft, str) and 0 < len(draft.strip()) <= 2000:
-                citations = set(re.findall(r"FG-\d+", draft))
+            # Normalize typographic hyphens in policy IDs only. Do not relax
+            # the requirement that every referenced policy was retrieved.
+            if isinstance(draft, str):
+                draft = re.sub(r"(?<=FG)[\u2010-\u2015\u2212](?=[0-9])", "-", draft).strip()
+            if choice.get("finish_reason") != "stop":
+                reason = "Groq did not finish its draft; incomplete output was discarded."
+            elif not isinstance(draft, str) or not 0 < len(draft) <= 2000:
+                reason = "Groq returned an empty or oversized draft."
+            else:
+                citations = set(re.findall(r"FG-[0-9]+", draft))
                 supplied = {p["id"] for p in s["sources"]}
                 if citations and citations <= supplied:
-                    text += "\nUnverified LLM draft: " + draft.strip()
+                    text += "\nUnverified LLM draft: " + draft
                     mode = "groq_draft"
-        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
-            mode = "extractive_fallback"
+                else:
+                    reason = "Groq draft did not contain valid retrieved policy citations."
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status in (401, 403):
+                reason = "Groq rejected authentication or access (HTTP " + str(status) + ")."
+            elif status == 429:
+                reason = "Groq rate or quota limit reached (HTTP 429)."
+            elif status in (400, 404, 422):
+                reason = "Groq rejected the model or request (HTTP " + str(status) + ")."
+            else:
+                reason = "Groq service returned HTTP " + str(status) + "."
+        except httpx.TimeoutException:
+            reason = "Groq request timed out."
+        except httpx.HTTPError:
+            reason = "Could not connect to Groq."
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+            reason = "Groq returned an invalid response."
+        if mode == "extractive_fallback":
+            # Only fixed diagnostics/status codes: never log API credentials,
+            # provider response bodies, prompts, or internal model reasoning.
+            logging.getLogger("uvicorn.error").warning("Groq draft unavailable: %s", reason)
+            text += "\nGroq status: " + reason
     return {"report": text + "\nHuman review required. Risk is not proof of fraud.",
             "mode": mode, "trace": s["trace"] + ["report"]}
 
