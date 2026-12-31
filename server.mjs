@@ -6,13 +6,34 @@ import {fileURLToPath} from 'node:url'
 import {resolve} from 'node:path'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
-import {seed, simulate, updateCase} from './public/engine.mjs'
+import {seed, simulate, updateCase, customers} from './public/engine.mjs'
 
 const assets=new Map([['/','index.html'],['/app.mjs','app.mjs'],['/engine.mjs','engine.mjs'],['/style.css','style.css']])
 const mime={html:'text/html',mjs:'text/javascript',css:'text/css'}
 const token=()=>randomBytes(32).toString('hex')
 const hash=text=>createHash('sha256').update(text).digest('hex')
-export function service(file,now=Date.now){
+// The browser never contacts the Python service or receives a provider key.
+async function requestInvestigation(evidence){
+  const response=await fetch('http://127.0.0.1:8000/investigate',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(evidence),
+    signal:AbortSignal.timeout(30000),redirect:'error'
+  })
+  if(!response.ok)throw Error('Agent unavailable')
+  return response.json()
+}
+function safeReport(result){
+  const short=(v,max)=>typeof v==='string'&&v.length>0&&v.length<=max
+  if(!result||result.human_review!==true||!['extractive','extractive_fallback','groq_draft','abstain'].includes(result.mode)||
+     !short(result.report,12000)||!Array.isArray(result.signals)||result.signals.length>8||
+     !result.signals.every(v=>short(v,100))||!Array.isArray(result.sources)||result.sources.length>5||
+     !result.sources.every(p=>p&&/^FG-0[1-5]$/.test(p.id)&&short(p.text,1000))||
+     !Array.isArray(result.trace)||result.trace.length>5||
+     !result.trace.every(v=>['analyze','retrieve','evidence','report','abstain'].includes(v)))
+    throw Error('Invalid agent response')
+  return {mode:result.mode,report:result.report,signals:result.signals,
+    sources:result.sources.map(({id,text})=>({id,text})),trace:result.trace,human_review:true}
+}
+export function service(file,now=Date.now,investigate=requestInvestigation){
   const db=new DatabaseSync(file)
   db.exec(`PRAGMA journal_mode=WAL;
     CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
@@ -75,6 +96,7 @@ export function service(file,now=Date.now){
     return updated
   }
   const invites=new Map(),sessions=new Map(), attempts=[]
+  let activeInvestigations=0
   function issue(role){
     if(!['Analyst','Reviewer'].includes(role))throw Error('Unknown role')
     const code=token()
@@ -164,6 +186,30 @@ export function service(file,now=Date.now){
           return {...JSON.parse(data),id,digest}
         }).reverse()
         return send(200,{role,username:s.username||null,rows:all(),log,intact})
+      }
+      if(path==='/api/investigate-ai'){
+        // Accept only a stored transaction ID, never browser-supplied evidence or prompts.
+        if(Object.keys(body).length!==1||!Number.isSafeInteger(body.id)||body.id<=0)
+          return send(400,{error:'A valid transaction ID is required.'})
+        const found=db.prepare('SELECT data FROM payments WHERE id=?').get(body.id)
+        if(!found)return send(404,{error:'Transaction not found.'})
+        const row=JSON.parse(found.data), customer=customers.find(c=>c.id===row.customer)
+        s.aiHits=(s.aiHits||[]).filter(t=>t>stamp-60000)
+        if(s.aiBusy||activeInvestigations>=2||s.aiHits.length>=5)
+          return send(429,{error:'Please wait before running another AI investigation.'})
+        s.aiHits.push(stamp)
+        s.aiBusy=true
+        activeInvestigations++
+        try{
+          // Only the synthetic numeric/boolean evidence is sent to the local agent.
+          const {id,risk,amount,usual,device,payee,away,failed,velocity}=row
+          const result=safeReport(await investigate({id,risk,amount,usual,device,payee,away,failed,velocity,
+            kyc_due:customer.kyc==='Review due'}))
+          if(sessions.get(key)!==s||s.expires<=now())return send(401,{error:'Session expired. Sign in again.'})
+          return send(200,result)
+        }catch{
+          return send(503,{error:'AI agent unavailable. Start it with python -m agent.run in a second terminal and try again.'})
+        }finally{s.aiBusy=false;activeInvestigations--}
       }
       if(path!=='/api/case'&&path!=='/api/simulate')return send(404,{error:'Unknown route.'})
       try{
