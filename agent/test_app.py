@@ -40,6 +40,8 @@ def test_routine_retrieval_and_validation():
 
 @pytest.mark.parametrize("finish,draft,mode", [
     ("stop", "Review sign-in evidence [FG-02].", "groq_draft"),
+    ("stop", "Review sign-in evidence [FG‑02].", "groq_draft"),
+    ("stop", "Review invented policy [FG‑99].", "extractive_fallback"),
     ("length", "Review sign-in evidence [FG-02].", "extractive_fallback"),
     ("stop", "Review invented policy [FG-99].", "extractive_fallback"),
     ("stop", "No citation.", "extractive_fallback"),
@@ -54,11 +56,16 @@ def test_draft_validation(monkeypatch, finish, draft, mode):
     def fake_post(url, **kwargs):
         assert url == "https://api.groq.com/openai/v1/chat/completions"
         assert "FG-02" in kwargs["json"]["messages"][1]["content"]
+        assert kwargs["json"]["reasoning_effort"] == "low"
+        assert kwargs["json"]["max_completion_tokens"] == 2048
         return Response()
     monkeypatch.setattr(module.httpx, "post", fake_post)
     data = client.post("/investigate", json=EXAMPLE).json()
     assert data["mode"] == mode
     assert ("Unverified LLM draft" in data["report"]) == (mode == "groq_draft")
+    assert ("Groq status:" in data["report"]) == (mode == "extractive_fallback")
+    if mode == "groq_draft":
+        assert "[FG-02]" in data["report"]
     assert data["human_review"] is True
 
 
@@ -71,3 +78,33 @@ def test_provider_failure_preserves_local_evidence(monkeypatch):
     assert data["mode"] == "extractive_fallback"
     assert "FG-02" in data["report"]
     assert data["human_review"] is True
+
+
+@pytest.mark.parametrize("status,diagnostic", [
+    (401, "rejected authentication"),
+    (429, "rate or quota limit"),
+    (400, "rejected the model or request"),
+    (503, "service returned HTTP 503"),
+])
+def test_provider_http_diagnostics(monkeypatch, status, diagnostic):
+    monkeypatch.setenv("GROQ_API_KEY", "mock-secret")
+    def fail(url, **kwargs):
+        return module.httpx.Response(status, request=module.httpx.Request("POST", url),
+                                     text="sensitive provider body mock-secret")
+    monkeypatch.setattr(module.httpx, "post", fail)
+    data = client.post("/investigate", json=EXAMPLE).json()
+    assert data["mode"] == "extractive_fallback"
+    assert diagnostic in data["report"]
+    assert "mock-secret" not in data["report"]
+    assert "sensitive provider body" not in data["report"]
+
+
+def test_provider_timeout_diagnostic(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "placeholder-for-mocked-test")
+    def fail(*args, **kwargs):
+        raise module.httpx.ReadTimeout("private diagnostic")
+    monkeypatch.setattr(module.httpx, "post", fail)
+    data = client.post("/investigate", json=EXAMPLE).json()
+    assert data["mode"] == "extractive_fallback"
+    assert "timed out" in data["report"]
+    assert "private diagnostic" not in data["report"]
