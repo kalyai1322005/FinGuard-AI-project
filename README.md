@@ -11,7 +11,9 @@ FinGuard AI is a local financial risk monitoring and payment investigation platf
 
 The application uses fictional customers and synthetic transactions to demonstrate financial investigation workflows.
 
-No paid APIs, cloud accounts, external language models, or live banking integrations are required.
+No paid APIs or live banking integrations are required. The optional local V3 agent uses LangGraph, fictional policy retrieval and an optional Groq LLM draft.
+
+**[Run the V3 AI Investigation Assistant (setup, architecture and limitations)](docs/AGENTIC_V3.md)**
 
 ## Key Features
 
@@ -153,11 +155,11 @@ The application runs locally on:
 http://127.0.0.1:4781/
 ```
 
-Open the complete single-use analyst login URL printed in the terminal.
+Open the local address above and sign in with the fictional analyst account. On the first launch, the terminal shows generated credentials; press P to reset them if needed.
 
 Keep the terminal running while using the application.
 
-No npm installation or Python virtual environment is required.
+No npm installation or Python virtual environment is required for the base dashboard. For the V3 AI assistant, start the separate Python service using the [V3 instructions](docs/AGENTIC_V3.md).
 
 ### Windows Alternative
 
@@ -171,13 +173,10 @@ Start-FinGuard.cmd
 
 | Command | Action |
 | --- | --- |
-| A | Generate another analyst login |
-| R | Generate a reviewer login |
+| P | Reset fictional analyst and reviewer passwords |
 | Q | Stop the application |
 
-Login links are single-use and expire after five minutes. Sessions last 30 minutes.
-
-Keep login links private.
+Sessions last 30 minutes. Keep fictional passwords private.
 
 ## Demonstration Guide
 
@@ -332,7 +331,9 @@ The local database and generated demo HTML may be excluded from Git tracking. Th
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| POST | /api/login | Exchange login code for session token |
+| POST | /api/account-login | Sign in with a fictional account |
+| POST | /api/login | Exchange a one-use login code for a session token (test/legacy flow) |
+| POST | /api/investigate-ai | Request a read-only investigation of a stored synthetic transaction |
 | POST | /api/state | Retrieve workspace data |
 | POST | /api/simulate | Generate simulated transactions |
 | POST | /api/case | Perform authorised case updates |
@@ -364,10 +365,11 @@ The console operator can obtain both analyst and reviewer roles. Therefore, this
 Run:
 
 ```bash
-node --test test/lab.test.mjs
+npm test
+python -m pytest -q agent
 ```
 
-The test suite covers model behaviour, case review workflows, API operations, and database persistence.
+Install the agent requirements before running Python tests. The test suite covers model behaviour, case review workflows, API operations, and database persistence.
 
 If loopback networking is restricted, use PowerShell:
 
@@ -409,23 +411,18 @@ The GitHub Actions workflow is configured to run automated tests and rebuild the
 - Uses fictional customers and synthetic payments only.
 - Model performance has not been validated on real banking data.
 - False alarms and missed unusual events remain.
-- Investigation explanations use predefined prompts rather than an external LLM.
+- The base investigation assistant uses predefined prompts. The optional V3 agent retrieves five fictional policies and may generate an unverified LLM draft. It cannot make decisions.
 - KYC information is simulated, not independently verified.
 - SQLite storage is unencrypted.
 - No real banking or payment gateway integration.
 - No production identity management or independent reviewer authentication.
 - Intended for small local datasets.
 
-Never enter real customer information, passwords, or API credentials.
+Never enter real customer information or real banking credentials. Enter your optional Groq API key only in the private local Python prompt, not the dashboard, GitHub, or chat.
 
 ## Future Enhancements
 
-- LangGraph-based agentic investigation workflows
-- RAG-based financial policy retrieval
-- Evidence-grounded investigation reports with citations
-- Optional Groq LLM integration
 - Agent evaluation and retrieval evaluation
-- FastAPI integration
 - PostgreSQL database support
 - Independent authentication and MFA
 - Docker deployment
